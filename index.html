@@ -333,20 +333,26 @@ body.edit-mode main > .card { border-radius: 0; box-shadow: none; }
   pointer-events: auto; touch-action: none;
 }
 .md-sel-handle.on { display: block; }
-/* mermaid 图表可点击放大（信息多时看大字） */
+/* mermaid 图表可点击放大；浮层里支持滚轮 / 双指缩放、按住拖动平移、双击复位 */
 .markdown-body .mermaid svg { cursor: zoom-in; }
 /* mermaid 图表放大浮层 */
 .md-zoom-overlay {
   position: fixed; inset: 0; z-index: 999; display: none;
-  align-items: center; justify-content: flex-start;
   background: rgba(5, 5, 12, 0.82); backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  padding: 28px; overflow: auto; cursor: zoom-out;
+  overflow: hidden; cursor: zoom-out;
 }
-.md-zoom-overlay.show { display: flex; flex-direction: column; }
-.md-zoom-overlay .md-zoom-box { margin: auto; cursor: default; }
+.md-zoom-overlay.show { display: block; touch-action: none; }
+/* 缩放改的是 svg 的真实布局宽高（见 zoomPaint），这一层只管居中与平移：
+   拿 transform 放大等于把已经栅格化好的位图拉大，字就糊了 */
+.md-zoom-overlay .md-zoom-box {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  cursor: grab; touch-action: none; will-change: transform;
+}
+.md-zoom-overlay .md-zoom-box.dragging { cursor: grabbing; }
 .md-zoom-overlay svg {
-  display: block; max-width: calc(100vw - 56px); max-height: 88vh;
+  display: block;
   /* 必须用不透明的主题底色：--surface-1 是 3% 透明色，叠在 82% 的暗色遮罩上会变暗，
      亮色主题里 mermaid 烘死的深色连线（#333）就糊在深底上看不清了。 */
   background: var(--card); border-radius: 12px; box-shadow: var(--shadow-lg);
@@ -359,6 +365,22 @@ body.edit-mode main > .card { border-radius: 0; box-shadow: none; }
   display: grid; place-items: center;
 }
 .md-zoom-overlay .md-zoom-close:hover { background: var(--surface-2); }
+/* 图片基准目录引导弹层 */
+.md-guide {
+  position: fixed; inset: 0; z-index: 998; display: grid; place-items: center;
+  background: rgba(5, 5, 12, 0.55); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  padding: 24px;
+}
+.md-guide[hidden] { display: none; }
+.md-guide-card {
+  width: min(440px, 100%); padding: 20px 22px; color: var(--text);
+  background: var(--card); border: 1px solid var(--border-strong);
+  border-radius: 16px; box-shadow: var(--shadow-lg);
+}
+.md-guide-title { font-size: 15px; font-weight: 650; margin-bottom: 8px; }
+.md-guide-text { font-size: 13px; line-height: 1.7; color: var(--text-2); margin: 0 0 14px; }
+.md-guide-skip { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); margin-bottom: 16px; cursor: pointer; }
+.md-guide-actions { display: flex; gap: 10px; justify-content: flex-end; }
 body.edit-mode #reader {
   flex: 0 0 auto;
   width: min(920px, 94vw, calc(100vh * 0.62)); /* 与编辑区同宽，相接处即页面中线 */
@@ -909,6 +931,18 @@ body.side-open #sidebar { transform: none; box-shadow: -24px 0 60px rgba(0,0,0,.
           <span class="mi-icon"><svg viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h3.6l1.8 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11.5v5M9.5 14h5"/></svg></span>
           <span class="mi-text">导入新文件夹</span>
         </button>
+        <button class="more-item" id="btnBaseDir" title="选一个目录作为相对图片路径的根（单文件导入时的兜底）">
+          <span class="mi-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l4.6-4.6 3.1 3.1 2.4-2.4 4.9 4.9"/></svg></span>
+          <span class="mi-text">图片基准目录</span>
+        </button>
+        <button class="more-item" id="btnDocBaseDir" title="只给当前这份文档指定图片目录（覆盖默认）">
+          <span class="mi-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l4.6-4.6 3.1 3.1 2.4-2.4 4.9 4.9"/></svg></span>
+          <span class="mi-text">本文档基准目录</span>
+        </button>
+        <button class="more-item" id="btnClearDocBaseDir" title="清除当前文档单独指定的图片目录" style="display:none">
+          <span class="mi-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg></span>
+          <span class="mi-text">清除本文档基准目录</span>
+        </button>
         <div class="more-sep"></div>
         <button class="more-item" id="btnFont" title="切换正文字体（衬线 / 黑体）">
           <span class="mi-icon"><svg viewBox="0 0 24 24"><path d="M4 20L9.5 5h5L20 20"/><path d="M6.8 15h10.4"/></svg></span>
@@ -1441,9 +1475,106 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     return s;
   }
 
+  /* ---------- 相对路径的解析基准 ----------
+   * 浏览器拿不到 md 的绝对路径（Chromium 早就不暴露 File.path 了），所以「md 所在位置」按两条途径还原：
+   *   1) 导入文件夹（按钮 / 拖入整个文件夹）时把里面的图片一并登记，md 里的相对路径按它在文件夹内的位置解析，
+   *      子目录与 ../ 都支持；
+   *   2) 「更多 → 图片基准目录」手动授权一个目录，之后相对图片路径都从它里面找（单文件导入时的兜底）。
+   * 两条都落空就维持旧行为：相对本程序（index.html 所在目录）解析。 */
+  var ASSET_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+  var assetFiles = {};        /* 规范化相对路径（小写）→ File：来自导入的文件夹 */
+  var assetUrls = {};         /* 同上 → objectURL（懒建、复用） */
+  var defaultBaseDir = null;  /* { handle, label } 全局兜底：菜单设置，或第一次拖入的文件夹根 */
+  var baseDirUrls = {};       /* 基准目录里读出来的 objectURL 缓存（按句柄 + 路径） */
+  var handleUid = 0;
+  function handleTag(h) { if (!h.__inkmarkTag) h.__inkmarkTag = 'h' + (++handleUid); return h.__inkmarkTag; }
+
+  /* 当前文档用哪个基准目录：文档自己指定的优先，其次全局默认 */
+  function currentBaseDir() {
+    var f = state.active >= 0 ? state.files[state.active] : null;
+    return (f && f.baseDir) || defaultBaseDir;
+  }
+  var docDir = '';            /* 当前文档在导入文件夹里的目录（以 / 结尾，或空） */
+
+  /* 路径归一化：统一分隔符、消掉 . 与 ..（越界的 .. 停在根） */
+  function normalizeRelPath(p) {
+    var parts = String(p || '').replace(/\\/g, '/').split('/'), out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var s = parts[i];
+      if (!s || s === '.') continue;
+      if (s === '..') { out.pop(); continue; }
+      out.push(s);
+    }
+    return out.join('/');
+  }
+
+  /* 登记导入文件夹里的文件（File 是磁盘句柄，登记不读内容）：图片用来解析 src，其它文件供链接打开 */
+  function registerAssetFile(file, rel) {
+    var p = normalizeRelPath(rel);
+    if (!file || !p) return;
+    assetFiles[p.toLowerCase()] = file;
+  }
+
+  function assetUrlFor(relPath) {
+    var key = normalizeRelPath(relPath).toLowerCase();
+    var f = key ? assetFiles[key] : null;
+    if (!f) return '';
+    if (!assetUrls[key]) {
+      try { assetUrls[key] = URL.createObjectURL(f); } catch (err) { return ''; }
+    }
+    return assetUrls[key];
+  }
+
+  /* 当前文档在导入文件夹里的目录（file.path 就是 webkitRelativePath，形如 docs/说明.md） */
+  function setDocDir(file) {
+    var p = file && file.path ? normalizeRelPath(file.path) : '';
+    var cut = p.lastIndexOf('/');
+    docDir = cut < 0 ? '' : p.slice(0, cut + 1);
+  }
+
+  /* 相对路径 → 可用 URL：命中导入的文件夹就换成 objectURL，没命中返回空（调用方退回旧行为） */
+  function resolveAsset(u, isImage) {
+    if (!u) return '';
+    var key = normalizeRelPath(u.charAt(0) === '/' ? u.slice(1) : docDir + u).toLowerCase();
+    if (!key || (isImage && !ASSET_RE.test(key))) return '';   /* 图片只认图片后缀，别把非图片塞进 src */
+    return assetUrlFor(key);
+  }
+
+  /* 「图片基准目录」里的文件：FSAA 只能异步读，所以渲染完再补一次 src */
+  async function handleFileUrl(relPath, handle) {
+    var segs = normalizeRelPath(relPath).split('/').filter(Boolean);
+    if (!segs.length) return '';
+    var key = segs.join('/').toLowerCase();
+    var ck = handleTag(handle) + '/' + key;
+    if (baseDirUrls[ck]) return baseDirUrls[ck];
+    try {
+      var dir = handle;
+      for (var i = 0; i < segs.length - 1; i++) dir = await dir.getDirectoryHandle(segs[i]);
+      var fh = await dir.getFileHandle(segs[segs.length - 1]);
+      var url = URL.createObjectURL(await fh.getFile());
+      baseDirUrls[ck] = url;
+      return url;
+    } catch (err) { return ''; }
+  }
+
+  /* 渲染后把还没解析的相对图片交给基准目录兜底（文档自己指定的 > 全局默认） */
+  function fixupBaseDirImages() {
+    var base = currentBaseDir();
+    if (!base) return;
+    var imgs = Array.prototype.slice.call(mdBody.querySelectorAll('img[src]')).filter(function (img) {
+      var s = img.getAttribute('src') || '';
+      return !img.dataset.baseFixed && !/^(https?:|data:|blob:|#)/i.test(s);
+    });
+    imgs.forEach(function (img) {
+      img.dataset.baseFixed = '1';
+      handleFileUrl(img.getAttribute('src') || '', base.handle).then(function (url) {
+        if (url) img.setAttribute('src', url);
+      });
+    });
+  }
   function safeUrl(u, isImage) {
     u = String(u || '').trim();
-    /* 根路径（/img/a.svg）在本地 file:// 下会指到磁盘根、GitHub Pages 子目录部署也会跑偏 → 一律相对本程序解析 */
+    /* 根路径（/img/a.svg）在本地 file:// 下会指到磁盘根、GitHub Pages 子目录部署也会跑偏 → 去掉开头的 /，按 md 所在目录（没有就是本程序目录）解析 */
     if (/^\/(?!\/)/.test(u)) u = u.replace(/^\/+/, '');
     /* 带协议头的只放行白名单（挡掉 javascript: / data:text/html 等），其余按相对路径处理 */
     if (/^[a-z][a-z0-9+.-]*:/i.test(u)) {
@@ -1452,6 +1583,8 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
       return '#';
     }
     if (u.charAt(0) === '#') return u;
+    /* 图片在渲染期就换成 objectURL；链接留给点击时处理（见 bindDocLinks），免得 href 变成 blob 后没法在应用内打开 */
+    if (isImage) { var r = resolveAsset(u, true); if (r) return r; }
     return u || '#';
   }
 
@@ -2211,6 +2344,7 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
   var copyBtn = null;
   function renderReader() {
     var f = state.active >= 0 ? state.files[state.active] : null;
+    setDocDir(f);                                    /* 相对图片 / 链接按当前文档所在目录解析 */
     empty.hidden = !!f;
     reader.hidden = !f || (f && f.err);
     errorCard.hidden = !(f && f.err);
@@ -2251,6 +2385,9 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     copyBtn = $('#btnCopy');
     copyBtn.addEventListener('click', copyHtml);
     postRender();
+    fixupBaseDirImages();                            /* 基准目录兜底：异步补 src */
+    updateBaseDirLabels();
+    maybeGuideBaseDir(f);                            /* 没上下文又有相对图片时，弹一次引导 */
     /* 编辑模式：切换文件时同步编辑区 */
     if (isEditMode()) {
       if (mdEditor) { mdEditor.setValue(f.text); mdEditor.setScrollTop(0); }
@@ -2581,8 +2718,10 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
       if (!f || !isEditMode()) return;
       f.text = mdEditor ? mdEditor.getValue() : '';
       f.stats = statsOf(f.text);
+      setDocDir(f);
       mdBody.innerHTML = renderDoc(f.text);
       postRender();
+      fixupBaseDirImages();
       updateEditorHeader(f);
       syncScroll('edit');
     }, 300);
@@ -2895,6 +3034,106 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
   $('#btnSaveEdit').addEventListener('click', saveEdit);
 
   /* ---------- 渲染后处理：脚注编号 / MathJax / Mermaid ---------- */
+  /* 复杂图（边多 / 子图多）用紧凑间距渲染：dagre 默认间距下这种图会摊得很大、
+     子图里留一片空档；简单图维持 mermaid 默认的舒展观感。阈值按源码里的边数 / 子图数估。 */
+  /* 子图标题上下留点位置：不留的话标题会和子图里最靠上的节点框挤在一起 */
+  var MERMAID_TITLE_MARGIN = { top: 20, bottom: 16 };
+  var MERMAID_COMPACT_FLOW = { nodeSpacing: 18, rankSpacing: 30, padding: 10, subGraphTitleMargin: MERMAID_TITLE_MARGIN };
+  var MERMAID_LOOSE_FLOW = { subGraphTitleMargin: MERMAID_TITLE_MARGIN };
+  function isCompactMermaid(el) {
+    var src = el.dataset.src || el.textContent || '';
+    var edges = (src.match(/-->|---|==>|-.->|<--|==--/g) || []).length;
+    var subs = (src.match(/subgraph/g) || []).length;
+    return edges > 18 || subs >= 3;
+  }
+
+  /* mermaid 把子图标题的 foreignObject 写死 200px 宽：长标题折成两行、行数多了又被高度裁掉半截，
+     第二行还会被后画的节点框压住。两步收拾：
+       ① 按子图宽度把标题框撑开（保持居中），长标题一行就放得下；
+       ② 把标题挪到 .root 的最后，画在节点之上，不再被盖住。 */
+  function fixClusterLabels(root) {
+    Array.prototype.slice.call((root || mdBody).querySelectorAll('.mermaid svg')).forEach(function (svg) {
+      var labels = Array.prototype.slice.call(svg.querySelectorAll('.cluster-label'));
+      if (!labels.length) return;
+      labels.forEach(function (label) {
+        var fo = label.querySelector('foreignObject');
+        var cluster = label.closest ? label.closest('.cluster') : null;
+        var rect = cluster && cluster.querySelector('rect');
+        if (!fo || !rect) return;
+        var div = fo.querySelector('div');
+        if (!div) return;
+        var curW = +fo.getAttribute('width') || 0;
+        /* 宽度只撑到子图边框为止：再宽标题就横着伸出子图、压到旁边的子图上了。
+           子图比标题窄时让它折行，高度交给 subGraphTitleMargin 去留（见 titleGapDeficit） */
+        var limit = (svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width) || 4000;
+        var w = Math.min(Math.max(Math.round(rect.getBBox().width - 24), 160), Math.round(limit));
+        if (w <= curW) return;                 /* 本来就够宽，别动 */
+        var tr = /translate\(([-\d.]+)[, ]+([-\d.]+)\)/.exec(label.getAttribute('transform') || '');
+        if (tr) label.setAttribute('transform', 'translate(' + (parseFloat(tr[1]) - (w - curW) / 2) + ',' + tr[2] + ')');
+        fo.setAttribute('width', w);
+        div.style.width = w + 'px';
+        div.style.maxWidth = w + 'px';
+      });
+      var host = svg.querySelector('.root');
+      if (host) labels.forEach(function (label) { host.appendChild(label); });   /* 标题最后画 */
+    });
+  }
+
+  /* 量一遍：每个子图标题下沿到它下面最近节点还剩多少空隙（换算回用户单位）。
+     长标题在窄子图里折了行、把节点挤上来时，就按差值加大 subGraphTitleMargin.bottom
+     重排一次——于是长标题是把子图撑高，而不是横向溢出去压到旁边的子图。 */
+  var MERMAID_TITLE_GAP = 10;
+  var MERMAID_CLUSTER_GAP = 16;   /* 相邻子图之间至少留这么多（用户单位）；实测正常布局就有 20~30，
+                                     这条只在真的贴住时才出手，避免无谓重排 */
+  var MERMAID_TITLE_MAX_EXTRA = 96;    /* 标题留白最多补这么多（4 行），再多就是量测出错了 */
+  var MERMAID_CLUSTER_MAX_EXTRA = 64;  /* 子图间距最多补这么多 */
+  /* 相邻子图（上下或左右）之间还剩多少空隙；小于安全边界就要把间距加大，让布局把邻居挤开 */
+  function clusterGapDeficit(nodes) {
+    var deficit = 0;
+    (nodes || []).forEach(function (el) {
+      var svg = el.querySelector('svg');
+      if (!svg) return;
+      var scale = svg.getBoundingClientRect().width / ((svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width) || 1) || 1;
+      var rects = Array.prototype.slice.call(svg.querySelectorAll('.cluster > rect')).map(function (r) { return r.getBoundingClientRect(); });
+      for (var i = 0; i < rects.length; i++) {
+        for (var j = i + 1; j < rects.length; j++) {
+          var a = rects[i], b = rects[j];
+          var px = Math.min(a.right, b.right) - Math.max(a.left, b.left);   /* 水平投影重叠量 */
+          var py = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);   /* 垂直投影重叠量 */
+          if (px > 0 && py < 0) deficit = Math.max(deficit, MERMAID_CLUSTER_GAP + py / scale);   /* 上下相邻 */
+          if (py > 0 && px < 0) deficit = Math.max(deficit, MERMAID_CLUSTER_GAP + px / scale);   /* 左右相邻 */
+        }
+      }
+    });
+    return Math.min(deficit > 0 ? Math.ceil(deficit) : 0, MERMAID_CLUSTER_MAX_EXTRA);
+  }
+
+  function titleGapDeficit(nodes) {
+    var deficit = 0;
+    (nodes || []).forEach(function (el) {
+      var svg = el.querySelector('svg');
+      if (!svg) return;
+      var scale = svg.getBoundingClientRect().width / ((svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width) || 1) || 1;
+      var rects = Array.prototype.slice.call(svg.querySelectorAll('.node')).map(function (n) { return n.getBoundingClientRect(); });
+      Array.prototype.slice.call(svg.querySelectorAll('.cluster-label')).forEach(function (label) {
+        var fo = label.querySelector('foreignObject');
+        if (!fo) return;
+        var lb = fo.getBoundingClientRect();
+        var minGap = null;
+        rects.forEach(function (b) {
+          if (b.right < lb.left || b.left > lb.right) return;   /* 水平不搭界的节点不算 */
+          if (b.top < lb.bottom) return;                        /* 标题**上面**的节点不算：
+                                                                 它们的差值是负的天文数字，会把留白撑爆 */
+          var gap = (b.top - lb.bottom) / scale;
+          if (minGap === null || gap < minGap) minGap = gap;
+        });
+        if (minGap !== null && minGap < MERMAID_TITLE_GAP) deficit = Math.max(deficit, MERMAID_TITLE_GAP - minGap);
+      });
+    });
+    /* 封顶：量测再糙也不至于把留白撑到几倍画布高 */
+    return Math.min(Math.ceil(deficit), MERMAID_TITLE_MAX_EXTRA);
+  }
+
   function fallbackMermaid(el) {
     var pre = document.createElement('pre');
     var code = document.createElement('code');
@@ -2903,31 +3142,69 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     el.replaceWith(pre);
   }
 
-  /* Mermaid 图表点击放大（信息多的图放大看字） */
-  var zoomOverlay = null, zoomLayerOn = false;
+  /* Mermaid 图表点击放大：浮层里滚轮 / 双指缩放、按住拖动平移、双击复位。
+     缩放走「真实像素」：直接改 svg 的布局宽高，让浏览器按目标尺寸重新栅格化——
+     早先用 transform scale 是拿一张小图硬拉大，字全是糊的。 */
+  var zoomOverlay = null, zoomLayerOn = false, zoomBox = null, zoomSvg = null;
+  var ZOOM_MIN = 0.05, ZOOM_MAX = 16;
+  var zoomScale = 1, zoomFit = 1, zoomTx = 0, zoomTy = 0, zoomBaseW = 0, zoomBaseH = 0;
+  var zoomPaintPending = false;
+  function zoomIsPlain() { return Math.abs(zoomScale - zoomFit) < 1e-3 && !zoomTx && !zoomTy; }
+  function zoomPaint() {
+    if (!zoomBox) return;
+    zoomBox.style.transform = 'translate(-50%, -50%) translate(' + zoomTx + 'px, ' + zoomTy + 'px)';
+    if (!zoomSvg) return;
+    zoomSvg.style.width = Math.max(1, Math.round(zoomBaseW * zoomScale)) + 'px';
+    zoomSvg.style.height = Math.max(1, Math.round(zoomBaseH * zoomScale)) + 'px';
+    zoomSvg.style.maxWidth = 'none';
+    zoomSvg.style.maxHeight = 'none';
+  }
+  /* 手势期间一帧只重排一次，滚轮连滚也不掉帧 */
+  function zoomApply() {
+    if (zoomPaintPending) return;
+    zoomPaintPending = true;
+    requestAnimationFrame(function () { zoomPaintPending = false; zoomPaint(); });
+  }
+  function zoomReset() { zoomScale = zoomFit; zoomTx = 0; zoomTy = 0; zoomApply(); }
+  /* 以视口点 (vx, vy) 为不动点缩放：这一点下面的内容始终跟着光标走。
+     浮层铺满视口、盒子居中，所以「中心」就是视口中心，窗口resize 也不用重算 */
+  function zoomAt(vx, vy, next) {
+    var s = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+    if (s === zoomScale) return;
+    var cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+    var k = s / zoomScale;
+    zoomTx = vx - cx - k * (vx - cx - zoomTx);
+    zoomTy = vy - cy - k * (vy - cy - zoomTy);
+    zoomScale = s;
+    zoomApply();
+  }
   function closeZoom() {
     if (!zoomOverlay) return;
     zoomOverlay.classList.remove('show');
+    if (zoomBox) { zoomBox.classList.remove('dragging'); zoomBox = null; }
+    zoomSvg = null;
     if (zoomLayerOn) { zoomLayerOn = false; unregisterLayer(closeZoom); }
   }
   function zoomMermaid(svg) {
     if (!zoomOverlay) {
       zoomOverlay = document.createElement('div');
       zoomOverlay.className = 'md-zoom-overlay';
-      zoomOverlay.addEventListener('click', function (e) { if (e.target === zoomOverlay) closeZoom(); });
       document.body.appendChild(zoomOverlay);
+      bindZoomGestures();               /* 手势只绑一次：浮层是复用的，不随每次放大重建监听 */
     }
     var clone = svg.cloneNode(true);
-    /* mermaid 会给 svg 内联 style="max-width:<图宽>px"，会压住放大，先清掉 */
+    /* mermaid 会给 svg 内联 style="max-width:<图宽>px"，会压住尺寸，先清掉 */
     try { clone.style.removeProperty('max-width'); } catch (err) {}
-    /* 按 viewBox 等比放大到视口内最大，保证小字也看得清 */
+    /* 基准尺寸 = viewBox 的自然尺寸；打开时先把整图塞进视口（小图最多放大到 4 倍） */
     var vb = svg.viewBox && svg.viewBox.baseVal;
-    if (vb && vb.width > 0 && vb.height > 0) {
-      var maxW = window.innerWidth - 56, maxH = window.innerHeight * 0.88;
-      var ratio = Math.min(maxW / vb.width, maxH / vb.height, 4);
-      clone.setAttribute('width', Math.max(1, Math.round(vb.width * ratio)));
-      clone.setAttribute('height', Math.max(1, Math.round(vb.height * ratio)));
-    }
+    var shown = svg.getBoundingClientRect();
+    zoomBaseW = vb && vb.width > 0 ? vb.width : (shown.width || 320);
+    zoomBaseH = vb && vb.height > 0 ? vb.height : (shown.height || 200);
+    /* 打开就是「原大小」：大图按 1:1 自然像素显示（要看全就平移 / 缩小），
+       小图才放大到塞满视口（最多 4 倍）——正文里看的是压缩后的全图，细节交给这里 */
+    var fitScale = Math.min((window.innerWidth - 56) / zoomBaseW, (window.innerHeight * 0.88) / zoomBaseH);
+    zoomFit = Math.min(Math.max(fitScale, 1), 4);
+    zoomScale = zoomFit; zoomTx = 0; zoomTy = 0;
     var box = document.createElement('div');
     box.className = 'md-zoom-box';
     box.appendChild(clone);
@@ -2937,9 +3214,110 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     btn.innerHTML = '&times;';
     btn.addEventListener('click', closeZoom);
     zoomOverlay.replaceChildren(box, btn);
+    zoomBox = box; zoomSvg = clone;
+    zoomPaint();                        /* 先按真实尺寸排好版，再显示出来 */
     zoomOverlay.classList.add('show');
     if (!zoomLayerOn) { zoomLayerOn = true; registerLayer(closeZoom); }  /* 返回键 / ESC 也能关掉 */
   }
+  /* 浮层手势：滚轮 / 触控板捏合缩放 + 单指拖拽平移 + 双击复位；指针移动与抬起挂在 window 上，拖出浮层也不丢 */
+  function bindZoomGestures() {
+    var pointers = {}, pinch = null, dragId = null, dragStart = null, moved = false;
+    function pts() { return Object.keys(pointers).map(function (k) { return pointers[k]; }); }
+    function mid() {
+      var p = pts();
+      if (p.length < 2) return null;
+      return { dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2 };
+    }
+    zoomOverlay.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      /* 触控板双指捏合在 Chromium 里也是 wheel（带 ctrlKey），步长调大一点才跟手 */
+      var step = e.ctrlKey ? 0.01 : 0.0022;
+      zoomAt(e.clientX, e.clientY, zoomScale * Math.exp(-e.deltaY * step));
+    }, { passive: false });
+    zoomOverlay.addEventListener('dblclick', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.md-zoom-close')) return;
+      e.preventDefault();
+      zoomReset();
+    });
+    zoomOverlay.addEventListener('click', function (e) {
+      /* 放大过或刚拖过就不关（免得拖动 / 双击误触）；关闭仍走 × / ESC / 手机返回键 */
+      if (e.target === zoomOverlay && zoomIsPlain() && !moved) closeZoom();
+    });
+    zoomOverlay.addEventListener('pointerdown', function (e) {
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var p = pts();
+      if (p.length === 1) {
+        dragId = e.pointerId; moved = false;
+        dragStart = { x: e.clientX, y: e.clientY, tx: zoomTx, ty: zoomTy };
+        if (zoomBox) zoomBox.classList.add('dragging');
+      } else if (p.length === 2) {
+        var m = mid();
+        if (m) pinch = { dist: m.dist, cx: m.cx, cy: m.cy, scale: zoomScale, tx: zoomTx, ty: zoomTy };
+        dragId = null;
+      }
+    });
+    function onMove(e) {
+      if (!pointers[e.pointerId]) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var m = mid();
+      if (m && pinch) {
+        /* 双指：按起止指距比例缩放，并把捏合中心下原来那点跟到当前中心 */
+        var s = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pinch.scale * (m.dist / pinch.dist)));
+        var k = s / pinch.scale;
+        var cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+        zoomScale = s;
+        zoomTx = m.cx - cx - k * (pinch.cx - cx - pinch.tx);
+        zoomTy = m.cy - cy - k * (pinch.cy - cy - pinch.ty);
+        zoomApply();
+        moved = true;
+        return;
+      }
+      if (dragId === e.pointerId && dragStart) {
+        var dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+        zoomTx = dragStart.tx + dx; zoomTy = dragStart.ty + dy;
+        zoomApply();
+      }
+    }
+    function onEnd(e) {
+      delete pointers[e.pointerId];
+      if (Object.keys(pointers).length < 2) pinch = null;
+      if (dragId === e.pointerId) {
+        dragId = null; dragStart = null;
+        if (zoomBox) zoomBox.classList.remove('dragging');
+      }
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  }
+  /* 相对链接：命中的是已导入的 md 就在应用内打开，命中的是导入文件夹里的其它文件就开新标签；
+     都没命中就保持原样（退回旧行为） */
+  function bindDocLinks() {
+    if (mdBody.dataset.docLinkBound) return;
+    mdBody.dataset.docLinkBound = '1';
+    mdBody.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      var href = a.getAttribute('href') || '';
+      if (!href || href.charAt(0) === '#' || /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
+      var key = normalizeRelPath(href.charAt(0) === '/' ? href.slice(1) : docDir + href).toLowerCase();
+      if (!key) return;
+      for (var i = 0; i < state.files.length; i++) {
+        var p = normalizeRelPath(state.files[i].path || state.files[i].name).toLowerCase();
+        if (p === key) {
+          e.preventDefault();
+          state.active = i;
+          renderSidebar();
+          renderReader();
+          return;
+        }
+      }
+      var url = assetUrlFor(key);
+      if (url) { e.preventDefault(); window.open(url, '_blank', 'noopener'); }
+    });
+  }
+
   function bindMermaidZoom() {
     /* 事件委托：mermaid 渲染完成后会克隆/替换 svg，逐个绑定会丢监听；绑在 mdBody 上对所有 svg 生效 */
     if (mdBody.dataset.zoomBound) return;
@@ -3241,6 +3619,7 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     bindSpoilers();
     bindCodeActions();
     applyCodeModes(); /* 恢复本文件里手动切换过的代码块显示模式 */
+    bindDocLinks(); /* 相对链接：命中的 md 在应用内打开，命中的其它文件开新标签 */
     var jobs = [];
     /* MathJax：渲染数学公式（库加载后或稍后 load 事件都会触发） */
     if (window.MathJax && MathJax.typesetPromise) {
@@ -3253,14 +3632,53 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     if (els.length) {
       if (window.mermaid) {
         try {
-          mermaid.initialize({ startOnLoad: false, theme: (html.dataset.theme === 'light' ? 'default' : 'dark') });
-          jobs.push(mermaid.run({ nodes: els }).then(function () {
-            /* 只有真出了 svg 才算渲染成功（mermaid 遇到 data-processed 会静默跳过） */
-            els.forEach(function (el) { if (el.querySelector('svg')) el.dataset.rendered = html.dataset.theme; });
-            bindMermaidZoom(); /* svg 渲染完成后再绑定点击放大 */
-          }).catch(function () {
-            els.forEach(fallbackMermaid);
-          }));
+          /* 简单图保持默认的舒展间距；边多 / 子图多的复杂图改用紧凑间距——
+             dagre 默认间距下这种图会摊得特别大，子图里全是空档 */
+          var compact = els.filter(isCompactMermaid);
+          var loose = els.filter(function (el) { return compact.indexOf(el) < 0; });
+          var runBatch = function (nodes, flowchart) {
+            if (!nodes.length) return null;
+            var theme = (html.dataset.theme === 'light' ? 'default' : 'dark');
+            var run = function (flow) {
+              mermaid.initialize({ startOnLoad: false, theme: theme, flowchart: flow });
+              return mermaid.run({ nodes: nodes }).then(function () {
+                /* 只有真出了 svg 才算渲染成功（mermaid 遇到 data-processed 会静默跳过） */
+                nodes.forEach(function (el) { if (el.querySelector('svg')) el.dataset.rendered = theme; });
+              });
+            };
+            /* mermaid 靠 data-processed 跳过「已渲染」的节点：重排前把原文放回去、属性清掉 */
+            var reset = function () {
+              nodes.forEach(function (el) {
+                el.textContent = el.dataset.src || '';
+                el.removeAttribute('data-processed');
+              });
+            };
+            return run(flowchart).then(function () {
+              fixClusterLabels();                     /* 标题先撑到子图边框宽 */
+              var titleDeficit = titleGapDeficit(nodes);   /* 标题挤到本子图的节点了没 */
+              var gapDeficit = clusterGapDeficit(nodes);   /* 相邻子图之间挤不挤 */
+              if (!titleDeficit && !gapDeficit) return null;
+              reset();
+              var flow2 = {};
+              for (var k in flowchart) {
+                if (k !== 'subGraphTitleMargin' && Object.prototype.hasOwnProperty.call(flowchart, k)) flow2[k] = flowchart[k];
+              }
+              flow2.subGraphTitleMargin = { top: MERMAID_TITLE_MARGIN.top, bottom: MERMAID_TITLE_MARGIN.bottom + titleDeficit };
+              if (gapDeficit) {                      /* 把间距撑开，布局会顺势把上下左右的子图挤走 */
+                flow2.rankSpacing = (flowchart.rankSpacing || 50) + gapDeficit;
+                flow2.nodeSpacing = (flowchart.nodeSpacing || 50) + gapDeficit;
+              }
+              return run(flow2).then(function () { fixClusterLabels(); });
+            }).then(function () {
+              bindMermaidZoom(); /* svg 渲染完成后再绑定点击放大 */
+            }).catch(function () {
+              nodes.forEach(fallbackMermaid);
+            });
+          };
+          var j1 = runBatch(compact, MERMAID_COMPACT_FLOW);
+          var j2 = runBatch(loose, MERMAID_LOOSE_FLOW);
+          if (j1) jobs.push(j1);
+          if (j2) jobs.push(j2);
         } catch (e) {
           els.forEach(fallbackMermaid);
         }
@@ -3269,6 +3687,7 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
       }
     }
     bindMermaidZoom(); /* 已渲染图表绑定点击放大（含 load 后补渲染的） */
+    fixClusterLabels();
     return Promise.all(jobs);
   }
 
@@ -3556,12 +3975,111 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
   $('#btnBrowseFolder').addEventListener('click', function () { $('#folderInput').click(); });
   $('#folderInput').addEventListener('change', function () {
     if (this.files && this.files.length) {
+      /* 先把文件夹里的图片登记进素材表：md 里的相对图片路径按它在文件夹内的位置解析 */
+      Array.prototype.forEach.call(this.files, function (f) { registerAssetFile(f, f.webkitRelativePath); });
       var md = Array.prototype.filter.call(this.files, isMarkdownFile);
       if (md.length) addFiles(md);
       else showToast('文件夹内没有 Markdown 文件');
     }
     this.value = '';
   });
+
+  /* ---------- 图片基准目录 ----------
+   * 文件夹导入的文档本来就按自己在文件夹里的位置解析（素材表带批次前缀，切文档自动跟着走）；
+   * 单独拖进来的 md 没有上下文，才轮到这两级兜底：文档自己指定的 > 全局默认。 */
+  var btnBaseDir = $('#btnBaseDir'), btnDocBaseDir = $('#btnDocBaseDir'), btnClearDocBaseDir = $('#btnClearDocBaseDir');
+  function activeFile() { return state.active >= 0 ? state.files[state.active] : null; }
+  function updateBaseDirLabels() {
+    var f = activeFile();
+    if (btnBaseDir) {
+      btnBaseDir.querySelector('.mi-text').textContent = defaultBaseDir ? '图片基准目录：' + defaultBaseDir.label : '图片基准目录';
+      btnBaseDir.title = defaultBaseDir ? '默认基准目录「' + defaultBaseDir.label + '」，点击更换' : '选一个目录作为相对图片路径的根（拿不到文档位置时的兜底）';
+    }
+    if (btnDocBaseDir) {
+      btnDocBaseDir.querySelector('.mi-text').textContent = (f && f.baseDir) ? '本文档基准目录：' + f.baseDir.label : '本文档基准目录';
+      btnDocBaseDir.title = (f && f.baseDir) ? '本文档用「' + f.baseDir.label + '」，点击更换' : '只给当前这份文档指定图片目录（覆盖默认）';
+    }
+    if (btnClearDocBaseDir) btnClearDocBaseDir.style.display = (f && f.baseDir) ? '' : 'none';
+  }
+  function pickBaseDir(apply) {
+    if (typeof window.showDirectoryPicker !== 'function') { showToast('此浏览器不支持选择目录'); return; }
+    closeMoreMenu();
+    window.showDirectoryPicker({ mode: 'read' }).then(function (h) {
+      apply({ handle: h, label: h.name });
+      baseDirUrls = {};
+      updateBaseDirLabels();
+      renderReader();
+    }, function () { /* 用户取消，不打扰 */ });
+  }
+  if (btnBaseDir) {
+    if (typeof window.showDirectoryPicker !== 'function') btnBaseDir.style.display = 'none';
+    btnBaseDir.addEventListener('click', function () {
+      pickBaseDir(function (d) { defaultBaseDir = d; showToast('默认图片基准目录已设为「' + d.label + '」'); });
+    });
+  }
+  if (btnDocBaseDir) {
+    if (typeof window.showDirectoryPicker !== 'function') btnDocBaseDir.style.display = 'none';
+    btnDocBaseDir.addEventListener('click', function () {
+      var f = activeFile();
+      if (!f) { showToast('先打开一份文档'); return; }
+      pickBaseDir(function (d) { f.baseDir = d; f.baseGuideDone = true; showToast('本文档的图片基准目录已设为「' + d.label + '」'); });
+    });
+  }
+  if (btnClearDocBaseDir) {
+    btnClearDocBaseDir.addEventListener('click', function () {
+      var f = activeFile();
+      if (!f || !f.baseDir) return;
+      f.baseDir = null;
+      closeMoreMenu();
+      updateBaseDirLabels();
+      renderReader();
+    });
+  }
+
+  /* ---------- 引导弹层：单独导入的文档没上下文、又有相对图片时弹一次 ---------- */
+  var guideEl = null, guideLayerOn = false;
+  function hideBaseDirGuide() {
+    if (!guideEl) return;
+    guideEl.hidden = true;
+    if (guideLayerOn) { guideLayerOn = false; unregisterLayer(hideBaseDirGuide); }
+  }
+  function maybeGuideBaseDir(f) {
+    if (!f || f.baseGuideDone || currentBaseDir() || docDir) return;   /* 有上下文 / 已有基准目录就不打扰 */
+    var imgs = mdBody.querySelectorAll('img[src]'), hasRel = false;
+    for (var i = 0; i < imgs.length; i++) {
+      var s = imgs[i].getAttribute('src') || '';
+      if (s && !/^(https?:|data:|blob:|#)/i.test(s)) { hasRel = true; break; }
+    }
+    if (!hasRel) return;
+    if (!guideEl) {
+      guideEl = document.createElement('div');
+      guideEl.className = 'md-guide';
+      guideEl.hidden = true;
+      guideEl.innerHTML =
+        '<div class="md-guide-card" role="dialog" aria-label="指定图片目录">' +
+        '<div class="md-guide-title">这份文档的图片可能找不到</div>' +
+        '<p class="md-guide-text">它是单独导入的，程序不知道它放在哪个文件夹，文里的相对路径图片就定位不了。' +
+        '选一个目录作为它的图片基准目录，相对路径都从那里找；也可以在「更多 → 图片基准目录」设成全局默认。</p>' +
+        '<label class="md-guide-skip"><input type="checkbox" checked> 本文档不再提示</label>' +
+        '<div class="md-guide-actions">' +
+        '<button class="btn-ghost" id="mdGuideLater">暂不</button>' +
+        '<button class="btn-primary" id="mdGuidePick">选择文件夹</button>' +
+        '</div></div>';
+      document.body.appendChild(guideEl);
+      guideEl.querySelector('#mdGuidePick').addEventListener('click', function () {
+        f.baseGuideDone = true;
+        hideBaseDirGuide();
+        pickBaseDir(function (d) { f.baseDir = d; showToast('本文档的图片基准目录已设为「' + d.label + '」'); });
+      });
+      guideEl.querySelector('#mdGuideLater').addEventListener('click', function () {
+        f.baseGuideDone = !!guideEl.querySelector('.md-guide-skip input').checked;
+        hideBaseDirGuide();
+      });
+      guideEl.addEventListener('click', function (e) { if (e.target === guideEl) hideBaseDirGuide(); });
+    }
+    guideEl.hidden = false;
+    if (!guideLayerOn) { guideLayerOn = true; registerLayer(hideBaseDirGuide); }
+  }
 
   /* ---------- 拖拽 ---------- */
   var dragDepth = 0;
@@ -3580,6 +4098,7 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
             try {
               Object.defineProperty(file, 'webkitRelativePath', { value: path ? path + '/' + file.name : '' });
             } catch (e2) {}
+            if (!isMarkdownFile(file)) registerAssetFile(file, path ? path + '/' + file.name : file.name);
             out.push(file);
           }
           done();
@@ -3633,6 +4152,7 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
           try {
             Object.defineProperty(file, 'webkitRelativePath', { value: path ? path + '/' + file.name : '' });
           } catch (e2) {}
+          if (!isMarkdownFile(file)) registerAssetFile(file, path ? path + '/' + file.name : file.name);
           out.push(file);
         }
       }
@@ -3714,6 +4234,10 @@ window.addEventListener('error', function (e) { window.__errs.push(String(e.mess
     if (useHandles && handles.length) {
       Promise.all(handles).then(function (resolved) {
         var valid = resolved.filter(Boolean);
+        /* 拖进来的文件夹根句柄记下来：第一条导入的目录默认当全局基准目录（菜单里改过就不覆盖） */
+        valid.forEach(function (h) {
+          if (h && h.kind === 'directory' && !defaultBaseDir) defaultBaseDir = { handle: h, label: h.name };
+        });
         if (!valid.length) {
           /* 句柄全部失败：回退旧路径 */
           console.debug('[MD解析] 句柄不可用，回退旧 API');
